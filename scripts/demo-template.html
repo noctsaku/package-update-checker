@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Package Update Checker — local two-version trust diff</title>
+<meta name="description" content="Before you install an npm update, see what changed that could hurt you: new install scripts, changed publishers, new eval/network code, hidden blobs, dropped provenance. 100% local.">
+<style>
+  :root { color-scheme: dark; --bg:#0b1020; --card:#121a33; --line:#26335f; --text:#e8ecff; --muted:#9aa7d4; --accent:#5ee1a0; --warn:#ffd166; --bad:#ff6b81; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header, main, footer { max-width: 980px; margin: 0 auto; padding: 20px 16px; }
+  h1 { font-size: 1.7rem; margin: 8px 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 14px 0; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { background: #1c2a55; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; cursor: pointer; font-size: .95rem; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #14532d; border-color: var(--accent); }
+  textarea { width: 100%; min-height: 110px; background: #0a0f22; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-family: ui-monospace, Consolas, monospace; font-size: .82rem; }
+  label { display:block; font-size:.85rem; color: var(--muted); margin: 10px 0 4px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .verdict { font-size: 1.25rem; font-weight: 700; padding: 12px 14px; border-radius: 10px; margin: 10px 0; }
+  .v-safe { background: #0f2e1d; border: 1px solid var(--accent); }
+  .v-review { background: #33270a; border: 1px solid var(--warn); }
+  .v-block { background: #3a1220; border: 1px solid var(--bad); }
+  .flag { border-left: 4px solid var(--muted); padding: 8px 10px; margin: 8px 0; background: #0a0f22; border-radius: 0 8px 8px 0; }
+  .flag.critical, .flag.high { border-color: var(--bad); }
+  .flag.medium { border-color: var(--warn); }
+  .flag.low, .flag.info { border-color: var(--muted); }
+  .sev { font-weight: 700; text-transform: uppercase; font-size: .75rem; letter-spacing: .04em; }
+  code, pre { font-family: ui-monospace, Consolas, monospace; font-size: .82rem; }
+  pre { white-space: pre-wrap; background:#0a0f22; border:1px solid var(--line); border-radius:10px; padding:10px; overflow:auto; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .err { color: var(--bad); }
+  a { color: #8ab4ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📦 Package Update Checker</h1>
+  <p class="sub">You trusted version A. Version B wants in. What changed that could hurt you? A local two-version trust diff for npm packages — new install scripts, changed publishers, new eval/network code, hidden blobs, dropped provenance. <strong>100% local: nothing you paste leaves this page, no network calls, no account.</strong></p>
+</header>
+<main>
+  <div class="card">
+    <div class="row">
+      <button id="btn-clean" class="primary">▶ Sample: clean patch (1.2.3 → 1.2.4)</button>
+      <button id="btn-poisoned">▶ Sample: poisoned patch</button>
+    </div>
+    <p class="muted">The poisoned sample is the classic shape: same innocent version bump, but a new <code>postinstall</code> that curls a script, a changed publisher, a new dependency, an eval'd blob, and provenance quietly dropped.</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Check your own pair</h2>
+    <div class="grid">
+      <div>
+        <label for="old-pkg">Old package.json</label>
+        <textarea id="old-pkg" spellcheck="false"></textarea>
+        <label for="old-files">Old files (optional) — one block per file: <code>=== path ===</code> then contents</label>
+        <textarea id="old-files" spellcheck="false" placeholder="=== index.js ===&#10;module.exports = {};"></textarea>
+        <label for="old-meta">Old registry metadata (optional, saved <code>npm view --json</code>)</label>
+        <textarea id="old-meta" spellcheck="false"></textarea>
+      </div>
+      <div>
+        <label for="new-pkg">New package.json</label>
+        <textarea id="new-pkg" spellcheck="false"></textarea>
+        <label for="new-files">New files (optional)</label>
+        <textarea id="new-files" spellcheck="false"></textarea>
+        <label for="new-meta">New registry metadata (optional)</label>
+        <textarea id="new-meta" spellcheck="false"></textarea>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="btn-check" class="primary">Run trust diff</button>
+      <span id="err" class="err" role="alert"></span>
+    </div>
+    <p class="muted">Static text analysis only — this page never executes package code. Anything it cannot check (e.g. provenance without metadata) is reported as “not checked”, never silently passed.</p>
+  </div>
+
+  <div class="card" id="result-card" hidden>
+    <h2 style="margin-top:0">Result</h2>
+    <div id="verdict" class="verdict"></div>
+    <p id="summary" class="muted"></p>
+    <div id="flags"></div>
+    <div id="extras"></div>
+    <h3>Safe-install recipe</h3>
+    <pre id="recipe"></pre>
+    <h3>Full text report</h3>
+    <pre id="report"></pre>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">CLI</h2>
+    <pre>node package-update-checker.mjs compare --old ./pkg-1.2.3 --new ./pkg-1.2.4.tgz
+node package-update-checker.mjs compare --old old.tgz --new new.tgz --fail-on review   # CI gate
+node package-update-checker.mjs demo</pre>
+    <p class="muted">Exit code 1 on DO NOT INSTALL YET (and on REVIEW CAREFULLY with <code>--fail-on review</code>). Tarballs are listed and read in memory — never extracted, never run.</p>
+  </div>
+</main>
+<footer>
+  <p class="muted">Day 10 of Sakura's GitHub challenge — one complete, tested, public project a day on <a href="https://github.com/noctsaku">github.com/noctsaku</a>. Source: <a href="https://github.com/noctsaku/package-update-checker">noctsaku/package-update-checker</a>. MIT.</p>
+</footer>
+<script>
+/*__PACKAGE_UPDATE_CHECKER_CORE__*/
+
+function parseFiles(text) {
+  const files = [];
+  const parts = String(text || "").split(/^===\s*(.+?)\s*===\s*$/m);
+  // parts: [pre, path1, body1, path2, body2, ...]
+  for (let i = 1; i + 1 < parts.length; i += 2) {
+    const content = parts[i + 1].replace(/^\n/, "");
+    files.push({ path: parts[i].trim(), content, size: content.length });
+  }
+  return files;
+}
+
+function filesToText(files) {
+  return files.filter(f => f.path !== "package.json").map(f => "=== " + f.path + " ===\n" + (f.content || "")).join("\n");
+}
+
+function setPair(pair) {
+  document.getElementById("old-pkg").value = JSON.stringify(pair.oldPkg, null, 2);
+  document.getElementById("new-pkg").value = JSON.stringify(pair.newPkg, null, 2);
+  document.getElementById("old-files").value = filesToText(pair.oldFiles);
+  document.getElementById("new-files").value = filesToText(pair.newFiles);
+  document.getElementById("old-meta").value = pair.oldMeta ? JSON.stringify(pair.oldMeta, null, 2) : "";
+  document.getElementById("new-meta").value = pair.newMeta ? JSON.stringify(pair.newMeta, null, 2) : "";
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+function render(r) {
+  document.getElementById("result-card").hidden = false;
+  const v = document.getElementById("verdict");
+  v.className = "verdict v-" + r.verdict;
+  v.textContent = r.verdictLabel + " — " + r.name + " " + r.oldVersion + " → " + r.newVersion + " (" + r.bump + " bump)";
+  document.getElementById("summary").textContent = r.summaryLine + " This tool flags behavior changes; it never claims a package is “malware” or absolutely “safe”.";
+  document.getElementById("flags").innerHTML = r.flags.map(f =>
+    '<div class="flag ' + f.severity + '"><span class="sev">[' + f.severity + ']</span> <strong>' + esc(f.title) + "</strong>" +
+    (f.evidence ? "<br><code>" + esc(f.evidence) + "</code>" : "") +
+    (f.detail ? '<br><span class="muted">' + esc(f.detail) + "</span>" : "") + "</div>"
+  ).join("") || '<p class="muted">No flags.</p>';
+  let extras = "";
+  r.positives.forEach(p => extras += '<p>[+] ' + esc(p) + "</p>");
+  r.notChecked.forEach(p => extras += '<p class="muted">[not checked] ' + esc(p) + "</p>");
+  document.getElementById("extras").innerHTML = extras;
+  document.getElementById("recipe").textContent = r.recipe.join("\n");
+  document.getElementById("report").textContent = formatReport(r);
+  document.getElementById("result-card").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function runFromForm() {
+  const err = document.getElementById("err");
+  err.textContent = "";
+  try {
+    const oldPkg = JSON.parse(document.getElementById("old-pkg").value);
+    const newPkg = JSON.parse(document.getElementById("new-pkg").value);
+    const oldMetaText = document.getElementById("old-meta").value.trim();
+    const newMetaText = document.getElementById("new-meta").value.trim();
+    const oldFiles = [{ path: "package.json", content: document.getElementById("old-pkg").value, size: 0 }, ...parseFiles(document.getElementById("old-files").value)];
+    const newFiles = [{ path: "package.json", content: document.getElementById("new-pkg").value, size: 0 }, ...parseFiles(document.getElementById("new-files").value)];
+    render(comparePackages({
+      oldPkg, newPkg, oldFiles, newFiles,
+      oldMeta: oldMetaText ? JSON.parse(oldMetaText) : null,
+      newMeta: newMetaText ? JSON.parse(newMetaText) : null,
+    }));
+  } catch (e) {
+    err.textContent = "Could not run: " + e.message + " (check the JSON in the package.json / metadata boxes).";
+  }
+}
+
+document.getElementById("btn-clean").addEventListener("click", () => { setPair(samplePair("clean")); runFromForm(); });
+document.getElementById("btn-poisoned").addEventListener("click", () => { setPair(samplePair("poisoned")); runFromForm(); });
+document.getElementById("btn-check").addEventListener("click", runFromForm);
+
+setPair(samplePair("clean"));
+runFromForm();
+</script>
+</body>
+</html>
